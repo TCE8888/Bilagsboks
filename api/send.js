@@ -64,7 +64,7 @@ async function buildReceiptPdf(imageBuffer, imageType, headerLines) {
 
     let y = pageHeight - margin;
     headerLines.forEach(function (line, idx) {
-      page.drawText(line.text, {
+      page.drawText(pdfSafe(line.text), {
         x: margin,
         y: y,
         size: headerFontSize,
@@ -86,6 +86,25 @@ async function buildReceiptPdf(imageBuffer, imageType, headerLines) {
   } catch (e) {
     return null;
   }
+}
+
+// Gjør filnavnet trygt (ingen / \\ : * ? " < > |), maks 80 tegn, uten endelse.
+function safeBaseName(name) {
+  const base = String(name || "")
+    .replace(/\.[a-z0-9]{1,5}$/i, "")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[.\s]+/, "")
+    .trim()
+    .slice(0, 80)
+    .trim();
+  return base || "kvittering";
+}
+
+// PDF-fonten (Helvetica) takler bare vestlige tegn; bytt ut resten så
+// en uvanlig bokstav i firmanavnet ikke får hele PDF-en til å feile.
+function pdfSafe(text) {
+  return String(text).replace(/[^\x20-\x7E\u00A0-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026\u20AC]/g, "?");
 }
 
 module.exports = async function handler(req, res) {
@@ -166,7 +185,7 @@ module.exports = async function handler(req, res) {
   const pdfBuffer = await buildReceiptPdf(buffer, imageType, headerLines.length ? headerLines : [{ text: subject || "Kvittering" }]);
   if (pdfBuffer) {
     attachment = {
-      filename: (imageName ? imageName.replace(/\.[a-z0-9]+$/i, "") : "kvittering") + ".pdf",
+      filename: safeBaseName(imageName) + ".pdf",
       content: pdfBuffer,
       contentType: "application/pdf",
     };
@@ -174,7 +193,7 @@ module.exports = async function handler(req, res) {
     // OCR/bilde kunne ikke pakkes inn i PDF (uventet filformat e.l.) — send
     // heller det rå bildet enn å feile hele sendingen.
     attachment = {
-      filename: imageName || "kvittering.jpg",
+      filename: safeBaseName(imageName) + (/png/i.test(imageType || "") ? ".png" : ".jpg"),
       content: buffer,
       contentType: imageType || "image/jpeg",
     };
