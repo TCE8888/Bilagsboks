@@ -266,6 +266,14 @@
   </section>
 
   <section>
+    <span class="field-label">Firma (på kvitteringen)</span>
+    <div class="input-wrap">
+      <input type="text" id="vendorInput" list="vendorList" placeholder="F.eks. Biltema" autocomplete="off" autocapitalize="words" enterkeyhint="done">
+      <datalist id="vendorList"></datalist>
+    </div>
+  </section>
+
+  <section>
     <span class="field-label">Avdeling</span>
     <div class="chip-row" id="deptRow"></div>
   </section>
@@ -289,7 +297,7 @@
   <section>
     <span class="field-label">Notat <span style="text-transform:none;font-weight:400;">(valgfritt)</span></span>
     <div class="input-wrap">
-      <textarea id="noteInput" rows="2" placeholder="F.eks. formål eller leverandør"></textarea>
+      <textarea id="noteInput" rows="2" placeholder="F.eks. formål"></textarea>
     </div>
   </section>
 
@@ -352,6 +360,8 @@
   var sendIcon = document.getElementById("sendIcon");
   var toast = document.getElementById("toast");
   var settingsBtn = document.getElementById("settingsBtn");
+  var vendorInput = document.getElementById("vendorInput");
+  var vendorList = document.getElementById("vendorList");
 
   (function () {
     var d = new Date();
@@ -384,7 +394,7 @@
   }
 
   function updateSendState() {
-    sendBtn.disabled = !(state.file && state.dept);
+    sendBtn.disabled = !(state.file && state.dept && vendorName());
   }
 
   // Kompatibel bildekomprimering: prøv å skalere ned via canvas for å holde
@@ -517,6 +527,51 @@
   cameraInput.addEventListener("change", function () { handleFile(this.files); });
   libraryInput.addEventListener("change", function () { handleFile(this.files); });
   amountInput.addEventListener("input", updateSendState);
+  vendorInput.addEventListener("input", updateSendState);
+
+  function vendorName() {
+    return vendorInput.value.replace(/\s+/g, " ").trim();
+  }
+
+  // Husker firmanavn som er brukt før, så de kommer som forslag neste gang.
+  function loadVendors() {
+    try {
+      var arr = JSON.parse(localStorage.getItem("bilagsboks.vendors") || "[]");
+      return Array.isArray(arr) ? arr.filter(function (v) { return typeof v === "string" && v; }) : [];
+    } catch (e) { return []; }
+  }
+  function rememberVendor(name) {
+    if (!name) return;
+    var list = loadVendors().filter(function (v) { return v.toLowerCase() !== name.toLowerCase(); });
+    list.unshift(name);
+    try { localStorage.setItem("bilagsboks.vendors", JSON.stringify(list.slice(0, 50))); } catch (e) {}
+    renderVendorList();
+  }
+  function renderVendorList() {
+    vendorList.innerHTML = "";
+    loadVendors().forEach(function (v) {
+      var o = document.createElement("option");
+      o.value = v;
+      vendorList.appendChild(o);
+    });
+  }
+
+  // Filnavn regnskap kan søke på: "Firma - 2026-12-10.jpg". Fjerner tegn
+  // som ikke er lov i filnavn.
+  function safeForFileName(s) {
+    return String(s)
+      .replace(/[\\\/:*?"<>|\u0000-\u001f]/g, " ")
+      .replace(/\s+/g, " ")
+      .replace(/^[.\s]+/, "")
+      .trim()
+      .slice(0, 60)
+      .trim();
+  }
+  function buildFileName(ext) {
+    var base = safeForFileName(vendorName()) || "Kvittering";
+    var date = dateInput.value || "";
+    return base + (date ? " - " + date : "") + "." + (ext || "jpg");
+  }
 
   function formatAmount() {
     var v = amountInput.value;
@@ -528,7 +583,8 @@
 
   function buildMessage() {
     var lines = [];
-    lines.push("Kvittering – " + (state.dept || "ukjent avdeling"));
+    lines.push("Kvittering – " + vendorName());
+    lines.push("Avdeling: " + (state.dept || "ukjent avdeling"));
     lines.push("Dato: " + (dateInput.value || "–"));
     if (amountInput.value) lines.push("Beløp: " + formatAmount());
     if (noteInput.value.trim()) lines.push("Notat: " + noteInput.value.trim());
@@ -538,11 +594,11 @@
   }
 
   function buildSubject() {
-    return "Kvittering – " + (state.dept || "") + (dateInput.value ? " – " + dateInput.value : "");
+    return "Kvittering – " + vendorName() + " – " + (state.dept || "") + (dateInput.value ? " – " + dateInput.value : "");
   }
 
   function setSending(isSending) {
-    sendBtn.disabled = isSending || !(state.file && state.dept);
+    sendBtn.disabled = isSending || !(state.file && state.dept && vendorName());
     sendIcon.style.display = isSending ? "none" : "";
     var spinner = document.getElementById("sendSpinner");
     if (isSending && !spinner) {
@@ -577,10 +633,11 @@
           text: buildMessage(),
           imageBase64: base64,
           imageType: compressed.type || "image/jpeg",
-          imageName: compressed.name || "kvittering.jpg"
+          imageName: buildFileName((compressed.type || "").indexOf("png") !== -1 ? "png" : "jpg")
         })
       });
       if (res.ok) {
+        rememberVendor(vendorName());
         showToast("Sendt til regnskap — bildet var med.");
         resetForm();
       } else {
@@ -607,6 +664,7 @@
     document.getElementById("cameraLabel").textContent = "Ta bilde";
     amountInput.value = "";
     noteInput.value = "";
+    vendorInput.value = "";
     updateSendState();
   }
 
@@ -698,6 +756,7 @@
   }
 
   renderChips();
+  renderVendorList();
   updateSendState();
 
   if (!settings.email || !settings.secret) {
